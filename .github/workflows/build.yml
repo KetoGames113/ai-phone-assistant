@@ -10,6 +10,7 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
-      - run: gradle assembleDebug --no-daemon
-      - run: cp app/build/outputs/apk/debug/app-debug.apk ai-assistant.apk && gh release create v1.0.${{ github.run_number }} ai-assistant.apk --title "v1.0.${{ github.run_number }}" --notes "APK"
+      - run: echo "$KS_B64" | base64 -d > /tmp/k.p12 && gradle assembleRelease --no-daemon
+        env: { KS_B64: '${{ secrets.KS_B64 }}', KS_PASS: '${{ secrets.KS_PASS }}' }
+      - run: cp app/build/outputs/apk/release/app-release.apk ai-assistant.apk && gh release create v1.0.${{ github.run_number }} ai-assistant.apk --title "v1.0.${{ github.run_number }}" --notes "APK"
         env: { GH_TOKEN: '${{ github.token }}' }
