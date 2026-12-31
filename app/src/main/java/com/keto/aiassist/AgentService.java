@@ -35,7 +35,19 @@ public class AgentService extends AccessibilityService {
     dot.setOnClickListener(v -> { if (busy) finish("تم الإيقاف"); else mic(!on); });
     dot.setOnLongClickListener(v -> { showPanel(); return true; });
     int f = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-    wm.addView(dot, lp(-2, -2, f, Gravity.END | Gravity.CENTER_VERTICAL));
+    WindowManager.LayoutParams at = lp(-2, -2, f, Gravity.END | Gravity.CENTER_VERTICAL);
+    wm.addView(dot, at);
+    dot.setOnTouchListener(new View.OnTouchListener() {
+      float x, y; int ox, oy; boolean moved;
+      public boolean onTouch(View v, MotionEvent e) {
+        if (e.getAction() == MotionEvent.ACTION_DOWN) { x = e.getRawX(); y = e.getRawY(); ox = at.x; oy = at.y; moved = false; return false; }
+        float dx = e.getRawX() - x, dy = e.getRawY() - y;
+        if (Math.abs(dx) + Math.abs(dy) > 30) { moved = true; v.cancelLongPress(); }
+        if (moved && e.getAction() == MotionEvent.ACTION_MOVE) { at.x = ox - (int) dx; at.y = oy + (int) dy; wm.updateViewLayout(v, at); }
+        if (moved && e.getAction() == MotionEvent.ACTION_UP) v.setPressed(false);
+        return moved;
+      }
+    });
     statusText = label(""); statusText.setBackground(bg(0xCC201F2E, 30)); statusText.setMaxLines(4); statusText.setVisibility(View.GONE);
     wm.addView(statusText, lp(-2, -2, f | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
     ok = label("✔ موافق"); ok.setBackground(bg(0xFF1E8E3E, 40)); ok.setVisibility(View.GONE); ok.setOnClickListener(v -> approve());
@@ -55,6 +67,9 @@ public class AgentService extends AccessibilityService {
     LinearLayout l = new LinearLayout(this); l.setOrientation(1); l.setBackground(bg(0xF5201F2E, 40)); panel = l;
     input = new EditText(this); input.setHint("اكتب طلبك"); input.setTextColor(-1); input.setHintTextColor(0xFFAAAAAA); l.addView(input);
     button(l, "▶ نفّذ", () -> { String t = input.getText().toString().trim(); drop(panel); start(t); });
+    String last = Router.prefs(this).getString("task", "");
+    for (String q : new String[]{last, "لخّص ما على الشاشة", "ترجم الشاشة للعربية", "اقترح ردا على آخر رسالة بدون إرسال"})
+      if (!q.isEmpty()) button(l, q.equals(last) ? "↻ " + q : q, () -> { drop(panel); start(q); });
     button(l, "إغلاق", () -> drop(panel));
     wm.addView(l, lp(-1, -2, 0, Gravity.BOTTOM));
   }
@@ -81,7 +96,7 @@ public class AgentService extends AccessibilityService {
   }
   void start(String t) {
     if (t.isEmpty()) return;
-    task = t; busy = true; pending = null; ok.setVisibility(View.GONE); int id = ++run;
+    Router.prefs(this).edit().putString("task", t).apply(); history = new JSONArray(); task = t; busy = true; pending = null; ok.setVisibility(View.GONE); int id = ++run;
     msg("🎧 " + t);
     ui.postDelayed(() -> step(id, 1), 100);
   }
@@ -106,15 +121,12 @@ public class AgentService extends AccessibilityService {
       float k = Math.min(1f, 640f / Math.max(b.getWidth(), b.getHeight()));
       ByteArrayOutputStream o = new ByteArrayOutputStream();
       Bitmap.createScaledBitmap(b, (int) (b.getWidth() * k), (int) (b.getHeight() * k), true).compress(Bitmap.CompressFormat.JPEG, 50, o);
-      SharedPreferences p = getSharedPreferences("s", 0);
       JSONArray msgs = new JSONArray().put(new JSONObject().put("role", "system").put("content", SYSTEM));
       String text = "الطلب: " + task + "\nخطواتك السابقة: " + history + "\nهذه الشاشة الآن.";
       msgs.put(new JSONObject().put("role", "user").put("content", new JSONArray()
         .put(new JSONObject().put("type", "text").put("text", text))
         .put(new JSONObject().put("type", "image_url").put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP))))));
-      String res = Api.call(p.getString("url", "") + "/chat/completions", p.getString("key", ""),
-        new JSONObject().put("model", p.getString("model", "")).put("messages", msgs).toString());
-      String c = new JSONObject(res).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+      String c = Router.chat(this, msgs).replaceAll("(?s)<think>.*?</think>", "");
       JSONObject a = new JSONObject(c.substring(c.indexOf('{'), c.lastIndexOf('}') + 1));
       ui.post(() -> handle(id, n, a));
     } catch (Exception e) { ui.post(() -> { if (id == run) finish("خطأ: " + e.getMessage()); }); }
@@ -130,7 +142,7 @@ public class AgentService extends AccessibilityService {
     JSONObject a = list.optJSONObject(i);
     if (a == null || i >= 4) { step(id, n + 1); return; }
     String act = a.optString("action");
-    if (act.equals("done")) { finish(say); return; }
+    if (act.equals("done")) { finish(say + "\n" + Router.last); return; }
     msg(say);
     Runnable go = () -> act(id, n, a, () -> next(id, n, list, i + 1, say));
     if (!a.optBoolean("risky")) { go.run(); return; }
